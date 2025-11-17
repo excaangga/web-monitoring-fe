@@ -1,9 +1,10 @@
-<script setup="setup">
+<script setup>
 import axios from 'axios';
 import Button from 'primevue/button';
 import Calendar from 'primevue/calendar';
 import Dialog from 'primevue/dialog';
 import InputText from 'primevue/inputtext';
+import Dropdown from 'primevue/dropdown';
 import { useToast } from 'primevue/usetoast';
 import { computed, defineEmits, defineProps, onMounted, ref, watch } from 'vue';
 
@@ -14,96 +15,109 @@ const props = defineProps({
     }
 });
 
-const emit = defineEmits(['update:visible', 'save']);
-
+const emit = defineEmits(['update:visible', 'save', 'refresh']);
 const toast = useToast();
 const submitted = ref(false);
 const availableSectors = ref([]);
+const loading = ref(false);
 
+// Fetch available sectors
 async function fetchSectors() {
     try {
-        const response = await axios.get('/api/sectorUser');
-        const sector = response.data.sector;
-        if (sector) {
-            localProgram.value.bidang = sector.id; 
-            localProgram.value.kepalabidang = sector.user.name || ''; 
-        }
-        console.log('Data sektor dari API:', sector);
+        console.log('Fetching sectors...');
+        const response = await axios.get('/api/sector');
+        console.log('Sectors response:', response.data);
+        availableSectors.value = response.data.data || response.data.sectors || response.data;
+
+        toast.add({
+            severity: 'success',
+            summary: 'Success',
+            detail: 'Sectors loaded successfully',
+            life: 3000
+        });
     } catch (error) {
-        console.error('Gagal mengambil sektor:', error.message);
+        console.error('Failed to fetch sectors:', error);
+        console.error('Error details:', error.response?.data);
+
         toast.add({
             severity: 'error',
-            summary: 'Gagal',
-            detail: 'Gagal memuat bidang.',
-            life: 3000
+            summary: 'Error',
+            detail: 'Failed to load sectors: ' + (error.response?.data?.message || error.message),
+            life: 5000
         });
     }
 }
 
-
-
-onMounted(fetchSectors);
+onMounted(() => {
+    fetchSectors();
+});
 
 const localProgram = ref({
     program: '',
-    startDate: '',
-    endDate: '',
-
-    bidang: '',
+    startDate: null,
+    endDate: null,
+    bidang: null,
     kepalabidang: '',
     deskripsi: ''
 });
 
-const formattedStartDate = computed({
-    get: () => localProgram.value.startDate,
+// Proper date handling
+const startDateModel = computed({
+    get: () => localProgram.value.startDate ? new Date(localProgram.value.startDate) : null,
     set: (value) => {
-        const date = new Date(value);
-        const day = date.getDate();
-        const month = date.getMonth() + 1;
-        const year = date.getFullYear();
-        const formattedDate = `${year}-${month.toString().padStart(2, '0')}-${day.toString().padStart(2, '0')}`;
-        localProgram.value.startDate = formattedDate;
+        if (value) {
+            const date = new Date(value);
+            localProgram.value.startDate = date.toISOString().split('T')[0]; // YYYY-MM-DD
+        } else {
+            localProgram.value.startDate = '';
+        }
     }
 });
 
-const formattedEndDate = computed({
-    get: () => localProgram.value.endDate,
+const endDateModel = computed({
+    get: () => localProgram.value.endDate ? new Date(localProgram.value.endDate) : null,
     set: (value) => {
-        const date = new Date(value);
-        const day = date.getDate();
-        const month = date.getMonth() + 1;
-        const year = date.getFullYear();
-        const formattedDate = `${year}-${month.toString().padStart(2, '0')}-${day.toString().padStart(2, '0')}`;
-        localProgram.value.endDate = formattedDate;
+        if (value) {
+            const date = new Date(value);
+            localProgram.value.endDate = date.toISOString().split('T')[0]; // YYYY-MM-DD
+        } else {
+            localProgram.value.endDate = '';
+        }
     }
 });
 
+// Watch for sector selection
 watch(
-    () => props.visible,
-    (newVal) => {
-        if (!newVal) {
-            submitted.value = false;
-            localProgram.value = {
-                program: '',
-                startDate: '',
-                endDate: '',
-                bidang: '',
-                kepalabidang: '',
-                deskripsi: ''
-            };
+    () => localProgram.value.bidang,
+    (newSectorId) => {
+        if (newSectorId) {
+            const selectedSector = availableSectors.value.find(sector => sector.id == newSectorId);
+            if (selectedSector) {
+                localProgram.value.kepalabidang = selectedSector.head_name || selectedSector.user?.name || selectedSector.kepalabidang || '';
+            }
+        } else {
+            localProgram.value.kepalabidang = '';
         }
     }
 );
+
+// Reset form when dialog closes
 watch(
-    () => localProgram.value.bidang,
+    () => props.visible,
     (newVal) => {
         if (newVal) {
-            const selectedSector = availableSectors.value.find((sector) => sector.id === newVal);
-            if (selectedSector && selectedSector.user) {
-                localProgram.value.kepalabidang = selectedSector.user.name || '';
-            } else {
-                localProgram.value.kepalabidang = '';
-            }
+            fetchSectors(); // Refresh sectors when dialog opens
+        } else {
+            // Reset form when dialog closes
+            submitted.value = false;
+            localProgram.value = {
+                program: '',
+                startDate: null,
+                endDate: null,
+                bidang: null,
+                kepalabidang: '',
+                deskripsi: ''
+            };
         }
     }
 );
@@ -113,6 +127,8 @@ function hideDialog() {
 }
 
 async function sendProgram() {
+    loading.value = true;
+
     const payload = {
         name: localProgram.value.program,
         sector_id: localProgram.value.bidang,
@@ -121,90 +137,188 @@ async function sendProgram() {
         end_date: localProgram.value.endDate
     };
 
-    console.log("Payload yang dikirim:", payload);
+    console.log("Sending payload:", payload);
 
     try {
-        const response = await axios.post('/api/program', payload);
-        console.log('Response:', response.data);
+        const response = await axios.post('/api/program', payload, {
+            headers: {
+                'Content-Type': 'application/json',
+                'Accept': 'application/json'
+            }
+        });
 
-        if (response.data && response.data.program) {
-            const savedProgram = response.data.program;
-            console.log('Program berhasil disimpan:', savedProgram);
+        console.log('Full response:', response);
+        console.log('Response data:', response.data);
 
-            emit('save', savedProgram);
-            emit('refresh');
+        toast.add({
+            severity: 'success',
+            summary: 'Success',
+            detail: 'Program berhasil ditambahkan',
+            life: 5000
+        });
 
-            hideDialog();
-        } else {
-            throw new Error('Program tidak valid');
-        }
+        // Emit events
+        emit('save', response.data);
+        emit('refresh');
+        hideDialog();
+
     } catch (error) {
-        console.error('Error Response:', error.response?.data || error.message);
+        console.error('Full error:', error);
+        console.error('Error response:', error.response?.data);
+
+        let errorMessage = 'Terjadi kesalahan saat menambahkan program.';
+
+        if (error.response?.data?.errors) {
+            // Laravel validation errors
+            const errors = Object.values(error.response.data.errors).flat();
+            errorMessage = errors.join(', ');
+        } else if (error.response?.data?.message) {
+            errorMessage = error.response.data.message;
+        } else if (error.message) {
+            errorMessage = error.message;
+        }
 
         toast.add({
             severity: 'error',
             summary: 'Gagal',
-            detail: error.response?.data?.message || 'Terjadi kesalahan saat menambahkan program.',
-            life: 3000
+            detail: errorMessage,
+            life: 7000
         });
+    } finally {
+        loading.value = false;
     }
 }
 
 function saveProgram() {
     submitted.value = true;
 
-    if (
-        typeof localProgram.value.program === 'string' &&
-        localProgram.value.program.trim() &&
-        localProgram.value.startDate &&
-        localProgram.value.endDate &&
-        typeof localProgram.value.bidang === 'string' &&
-        localProgram.value.bidang.trim() &&
-        typeof localProgram.value.deskripsi === 'string' &&
-        localProgram.value.deskripsi.trim()
-    ) {
-        sendProgram();
+    // Validation
+    if (!localProgram.value.program?.trim()) {
+        toast.add({ severity: 'error', summary: 'Error', detail: 'Program Kerja harus diisi', life: 3000 });
+        return;
     }
+
+    if (!localProgram.value.startDate) {
+        toast.add({ severity: 'error', summary: 'Error', detail: 'Start Date harus diisi', life: 3000 });
+        return;
+    }
+
+    if (!localProgram.value.endDate) {
+        toast.add({ severity: 'error', summary: 'Error', detail: 'End Date harus diisi', life: 3000 });
+        return;
+    }
+
+    if (!localProgram.value.bidang) {
+        toast.add({ severity: 'error', summary: 'Error', detail: 'Bidang harus dipilih', life: 3000 });
+        return;
+    }
+
+    if (!localProgram.value.deskripsi?.trim()) {
+        toast.add({ severity: 'error', summary: 'Error', detail: 'Deskripsi harus diisi', life: 3000 });
+        return;
+    }
+
+    // Date validation
+    const startDate = new Date(localProgram.value.startDate);
+    const endDate = new Date(localProgram.value.endDate);
+
+    if (endDate < startDate) {
+        toast.add({ severity: 'error', summary: 'Error', detail: 'End Date tidak boleh sebelum Start Date', life: 3000 });
+        return;
+    }
+
+    sendProgram();
 }
 </script>
 
 <template>
-    <Dialog :visible="visible" @update:visible="$emit('update:visible', $event)" :style="{ width: '450px' }" header="Tambah Program Kerja" :modal="true">
+    <Dialog :visible="visible" @update:visible="$emit('update:visible', $event)" :style="{ width: '450px' }" header="Tambah Program Kerja" :modal="true" :closable="!loading">
         <div class="flex flex-col gap-6">
             <div>
                 <label for="program" class="block font-bold mb-3">Program Kerja</label>
-                <InputText id="program" v-model.trim="localProgram.program" required="required" autofocus="autofocus" :class="{ 'p-invalid': submitted && !localProgram.program }" class="w-full" />
-                <small v-if="submitted && !localProgram.program" class="p-error">Program is required.</small>
+                <InputText
+                    id="program"
+                    v-model.trim="localProgram.program"
+                    required
+                    autofocus
+                    :class="{ 'p-invalid': submitted && !localProgram.program }"
+                    class="w-full"
+                    :disabled="loading"
+                />
+                <small v-if="submitted && !localProgram.program" class="p-error">Program Kerja harus diisi</small>
+            </div>
+
+            <div>
+                <label for="bidang" class="block font-bold mb-3">Bidang</label>
+                <Dropdown
+                    id="bidang"
+                    v-model="localProgram.bidang"
+                    :options="availableSectors"
+                    optionLabel="name"
+                    optionValue="id"
+                    placeholder="Pilih Bidang"
+                    :class="{ 'p-invalid': submitted && !localProgram.bidang }"
+                    class="w-full"
+                    :disabled="loading"
+                />
+                <small v-if="submitted && !localProgram.bidang" class="p-error">Bidang harus dipilih</small>
+            </div>
+
+            <div v-if="localProgram.kepalabidang">
+                <label class="block font-bold mb-3">Kepala Bidang</label>
+                <InputText :value="localProgram.kepalabidang" class="w-full" readonly />
             </div>
 
             <div>
                 <label for="startDate" class="block font-bold mb-3">Start Date</label>
-                <Calendar id="startDate" v-model="formattedStartDate" dateFormat="dd-mm-yy" required="required" :class="{ 'p-invalid': submitted && !localProgram.startDate }" class="w-full" />
-                <small v-if="submitted && !localProgram.startDate" class="p-error">Start Date is required.</small>
+                <Calendar
+                    id="startDate"
+                    v-model="startDateModel"
+                    dateFormat="dd-mm-yy"
+                    required
+                    :class="{ 'p-invalid': submitted && !localProgram.startDate }"
+                    class="w-full"
+                    :disabled="loading"
+                />
+                <small v-if="submitted && !localProgram.startDate" class="p-error">Start Date harus diisi</small>
             </div>
 
             <div>
                 <label for="endDate" class="block font-bold mb-3">End Date</label>
-                <Calendar id="endDate" v-model="formattedEndDate" dateFormat="dd-mm-yy" required="required" :class="{ 'p-invalid': submitted && !localProgram.endDate }" class="w-full" />
-                <small v-if="submitted && !localProgram.endDate" class="p-error">End Date is required.</small>
+                <Calendar
+                    id="endDate"
+                    v-model="endDateModel"
+                    dateFormat="dd-mm-yy"
+                    required
+                    :class="{ 'p-invalid': submitted && !localProgram.endDate }"
+                    class="w-full"
+                    :disabled="loading"
+                />
+                <small v-if="submitted && !localProgram.endDate" class="p-error">End Date harus diisi</small>
             </div>
 
-
             <div>
-                <label for="Deskripsi" class="block font-bold mb-3">Deskripsi</label>
-                <InputText id="deskripsi" v-model.trim="localProgram.deskripsi" required="required" :class="{ 'p-invalid': submitted && !localProgram.deskripsi }" class="w-full" />
-                <small v-if="submitted && !localProgram.deskripsi" class="p-error">Deskripsi is required.</small>
+                <label for="deskripsi" class="block font-bold mb-3">Deskripsi</label>
+                <InputText
+                    id="deskripsi"
+                    v-model.trim="localProgram.deskripsi"
+                    required
+                    :class="{ 'p-invalid': submitted && !localProgram.deskripsi }"
+                    class="w-full"
+                    :disabled="loading"
+                />
+                <small v-if="submitted && !localProgram.deskripsi" class="p-error">Deskripsi harus diisi</small>
             </div>
         </div>
 
         <template #footer>
-            <Button label="Cancel" icon="pi pi-times" text="text" @click="hideDialog" />
-            <Button label="Save" icon="pi pi-check" @click="saveProgram" />
+            <Button label="Cancel" icon="pi pi-times" text @click="hideDialog" :disabled="loading" />
+            <Button label="Save" icon="pi pi-check" @click="saveProgram" :loading="loading" />
         </template>
     </Dialog>
 </template>
 
-<style scoped="scoped">
+<style scoped>
 .field {
     margin-bottom: 1rem;
 }

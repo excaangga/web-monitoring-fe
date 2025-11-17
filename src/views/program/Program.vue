@@ -7,6 +7,7 @@ import Dialog from 'primevue/dialog';
 import IconField from 'primevue/iconfield';
 import InputIcon from 'primevue/inputicon';
 import InputText from 'primevue/inputtext';
+import ProgressBar from 'primevue/progressbar';
 import Toolbar from 'primevue/toolbar';
 import { useToast } from 'primevue/usetoast';
 import { computed, defineAsyncComponent, onMounted, ref } from 'vue';
@@ -26,13 +27,13 @@ const deleteProgramDialog = ref(false);
 const deleteProgramsDialog = ref(false);
 const program = ref({});
 const selectedPrograms = ref();
-const emit = defineEmits(['update:visible', 'save', 'refresh']);
-
-let TambahProgram, EditProgram;
+const submitted = ref(false);
 
 const role = ref(localStorage.getItem('role'));
 
-if (role.value === 'admin'||role.value === 'supervisor') {
+let TambahProgram, EditProgram;
+
+if (role.value === 'admin' || role.value === 'supervisor') {
     TambahProgram = defineAsyncComponent(() => import('./TambahProgram.vue'));
     EditProgram = defineAsyncComponent(() => import('./EditProgram.vue'));
 }
@@ -40,7 +41,7 @@ if (role.value === 'admin'||role.value === 'supervisor') {
 const fetchPrograms = async () => {
     try {
         const userRole = localStorage.getItem('role');
-        let apiUrl = '/api/program'; 
+        let apiUrl = '/api/program';
         if (userRole === 'admin') {
             apiUrl = '/api/program';
         } else if (userRole === 'user') {
@@ -64,7 +65,7 @@ const fetchPrograms = async () => {
 };
 
 const fetchProgress = async () => {
-    if (role.value !== 'admin') return; 
+    if (role.value !== 'admin') return;
     try {
         const response = await axios.get('/api/programProgress');
         const progressData = response.data.programs;
@@ -96,7 +97,6 @@ const filters = ref({
         matchMode: 'contains'
     }
 });
-const submitted = ref(false);
 
 function openNew() {
     program.value = {};
@@ -111,19 +111,24 @@ function hideDialog() {
 }
 
 function calculateProgress(completed, total) {
-    if (!total || total === 0) return 0;  
-    return Math.round((completed / total) * 100); 
+    if (!total || total === 0) return 0;
+    return Math.round((completed / total) * 100);
 }
 
 function saveProgram(savedProgram) {
-    submitted.value = true;
-    console.log(savedProgram.value);
+    console.log('Received savedProgram:', savedProgram);
 
-    if (savedProgram.name.trim()) {
+    submitted.value = true;
+
+    if (savedProgram && savedProgram.name && savedProgram.name.trim()) {
         if (savedProgram.id) {
             const index = programs.value.findIndex((p) => p.id === savedProgram.id);
             if (index !== -1) {
-                programs.value[index] = { ...programs.value[index], ...savedProgram };
+                programs.value[index] = {
+                    ...programs.value[index],
+                    ...savedProgram,
+                    no: programs.value[index].no
+                };
             }
 
             toast.add({
@@ -133,8 +138,14 @@ function saveProgram(savedProgram) {
                 life: 3000
             });
         } else {
-            savedProgram.id = nextId.value++;
-            programs.value.push(savedProgram);
+            const newProgram = {
+                ...savedProgram,
+                id: nextId.value++,
+                no: programs.value.length + 1,
+                completed_tasks: 0,
+                total_tasks: 0
+            };
+            programs.value.push(newProgram);
 
             toast.add({
                 severity: 'success',
@@ -147,6 +158,17 @@ function saveProgram(savedProgram) {
         tambahProgramDialog.value = false;
         editProgramDialog.value = false;
         program.value = {};
+
+        fetchPrograms();
+        fetchProgress();
+    } else {
+        console.error('Invalid savedProgram:', savedProgram);
+        toast.add({
+            severity: 'error',
+            summary: 'Gagal',
+            detail: 'Data program tidak valid',
+            life: 3000
+        });
     }
 }
 
@@ -164,10 +186,11 @@ function confirmDeleteProgram(prod) {
 
 function deleteProgram() {
     axios
-        .delete(`http://127.0.0.1:8000/api/program/${program.value.id}`)
+        .delete(`/api/program/${program.value.id}`)
         .then(() => {
             programs.value = programs.value.filter((val) => val.id !== program.value.id);
             deleteProgramDialog.value = false;
+            program.value = {};
             toast.add({
                 severity: 'success',
                 summary: 'Berhasil',
@@ -212,7 +235,7 @@ const formattedEndDate = computed({
 function exportPrograms() {
     const csvContent = [
         ['NO', 'PROGRAM', 'TANGGAL MULAI', 'TANGGAL BERAKHIR', 'KEGIATAN', 'PROGRESS'],
-        ...programs.value.map((p) => [p.no, p.name, p.start_date, p.end_date, p.tasks.map((task) => task.name).join(', '), `${calculateProgress(p.completed_tasks, p.total_tasks)}%`])
+        ...programs.value.map((p) => [p.no, p.name, p.start_date, p.end_date, p.tasks?.map((task) => task.name).join(', ') || '', `${calculateProgress(p.completed_tasks, p.total_tasks)}%`])
     ]
         .map((e) => e.join(';'))
         .join('\n');
@@ -246,7 +269,7 @@ function exportPrograms() {
                             <InputText v-model="filters['global'].value" placeholder="Search..." />
                         </IconField>
                     </span>
-                    <Button v-if="role === 'supervisor'" class="p-button-rounded !text-sm !px-4 !py-2" label="Tambah Program" icon="pi pi-plus" severity="warning" @click="openNew" />
+                    <Button v-if="role === 'admin' || role === 'supervisor'" class="p-button-rounded !text-sm !px-4 !py-2" label="Tambah Program" icon="pi pi-plus" severity="warning" @click="openNew" />
                     <Button class="p-button-rounded !text-sm !px-4 !py-2" label="Export" icon="pi pi-upload" severity="warning" @click="exportPrograms" :style="{ backgroundColor: 'gold', borderColor: 'gold', color: 'white' }" />
                 </div>
             </template>
@@ -271,7 +294,7 @@ function exportPrograms() {
             <Column field="end_date" header="TANGGAL BERAKHIR" sortable="sortable"></Column>
             <Column v-if="role === 'admin'" header="KEGIATAN">
                 <template #body="slotProps">
-                    {{ slotProps.data.tasks.map((task) => task.name).join(', ') }}
+                    {{ slotProps.data.tasks?.map((task) => task.name).join(', ') || '' }}
                 </template>
             </Column>
             <Column v-if="role === 'admin'" header="PROGRESS">
@@ -286,26 +309,41 @@ function exportPrograms() {
             </Column>
 
             <Column header="AKSI">
-                <template #body="slotProps" console.log(slotProps.data)>
-                    <Button v-if="role === 'supervisor'" icon="pi pi-pencil" outlined="outlined" rounded="rounded" class="mr-2" severity="warn" :style="{ borderColor: 'gold', color: 'gold' }" @click="editProgram(slotProps.data)" />
+                <template #body="slotProps">
+                    <Button v-if="role === 'admin' || role === 'supervisor'" icon="pi pi-pencil" outlined="outlined" rounded="rounded" class="mr-2" severity="warn" :style="{ borderColor: 'gold', color: 'gold' }" @click="editProgram(slotProps.data)" />
                     <router-link :to="{ path: '/DetailProgram', query: { id: slotProps.data.id } }">
                         <Button icon="pi pi-eye" outlined="outlined" rounded="rounded" class="mr-2 blue-btn p-tag-info" severity="info" :style="{ color: 'blue', borderColor: 'blue' }" />
                     </router-link>
-                    <Button v-if="role === 'supervisor'" icon="pi pi-trash" outlined="outlined" rounded="rounded" severity="danger" @click="confirmDeleteProgram(slotProps.data)" />
+                    <Button v-if="role === 'admin' || role === 'supervisor'" icon="pi pi-trash" outlined="outlined" rounded="rounded" severity="danger" @click="confirmDeleteProgram(slotProps.data)" />
                 </template>
             </Column>
         </DataTable>
     </div>
 
-    <TambahProgram :visible="tambahProgramDialog" @update:visible="tambahProgramDialog = $event" @hide="hideDialog" @save="saveProgram" @refresh="fetchPrograms" />
+    <component
+        v-if="TambahProgram"
+        :is="TambahProgram"
+        :visible="tambahProgramDialog"
+        @update:visible="tambahProgramDialog = $event"
+        @save="saveProgram"
+        @refresh="fetchPrograms"
+    />
 
-    <EditProgram :visible="editProgramDialog" :program="program" @update:visible="editProgramDialog = $event" @hide="hideDialog" @save="saveProgram" @refresh="fetchPrograms" />
+    <component
+        v-if="EditProgram"
+        :is="EditProgram"
+        :visible="editProgramDialog"
+        :program="program"
+        @update:visible="editProgramDialog = $event"
+        @save="saveProgram"
+        @refresh="fetchPrograms"
+    />
 
     <Dialog v-model:visible="deleteProgramDialog" :style="{ width: '450px' }" header="Confirm" :modal="true">
         <div class="flex items-center gap-4">
             <i class="pi pi-exclamation-triangle !text-3xl" />
             <span
-                >Are you sure you want to delete <b>{{ program.program }}</b
+                >Are you sure you want to delete <b>{{ program.name }}</b
                 >?</span
             >
         </div>

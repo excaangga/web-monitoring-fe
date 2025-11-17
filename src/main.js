@@ -18,12 +18,12 @@ const app = createApp(App);
 app.config.globalProperties.$axios = axios;
 
 
-axios.defaults.baseURL = 'http://127.0.0.1:8000/';
+axios.defaults.baseURL = 'http://192.168.11.167:8000/';
 
 
 
 
-axios.defaults.headers.common['Authorization'] = `Bearer ${localStorage.getItem('token')}`; 
+axios.defaults.headers.common['Authorization'] = `Bearer ${localStorage.getItem('token')}`;
 
 app.use(router);
 app.use(PrimeVue, {

@@ -14,7 +14,7 @@ import { useRouter } from 'vue-router';
     const programCount = ref(0);
     const inProgressCount = ref(0);
     const endedCount = ref(0);
-    
+
 
     const programCountSector=ref(0);
     const inProgressCountSector=ref(0);
@@ -37,7 +37,7 @@ import { useRouter } from 'vue-router';
 });
 
 function calculateProgress(completed, total) {
-        if (!total || total === 0) return 0; 
+        if (!total || total === 0) return 0;
         return Math.round((completed / total) * 100);
     }
 
@@ -167,15 +167,15 @@ if (userRole === 'user') {
     const fetchPrograms = async () => {
         try {
             const userRole = localStorage.getItem('role');
-            
-            let apiUrl = '/api/program/upcoming'; 
+
+            let apiUrl = '/api/program/upcoming';
 
             if (userRole === 'admin') {
-                apiUrl = '/api/program/upcoming'; 
+                apiUrl = '/api/program/upcoming';
             } else if (userRole === 'user') {
-                apiUrl = '/api/user/program/upcoming'; 
+                apiUrl = '/api/user/program/upcoming';
             } else if (userRole === 'supervisor') {
-                apiUrl = '/api/program/upcoming/sector'; 
+                apiUrl = '/api/program/upcoming/sector';
             }
             const response = await axios.get(apiUrl);
             programs.value = response
@@ -202,15 +202,15 @@ if (userRole === 'user') {
     const fetchTasks = async () => {
         try {
             const userRole = localStorage.getItem('role');
-            
-            let apiUrl = ''; 
+
+            let apiUrl = '';
 
             if (userRole === 'admin') {
-                apiUrl = '/api/task/upcoming'; 
+                apiUrl = '/api/task/upcoming';
             } else if (userRole === 'user') {
-                apiUrl = '/api/user/task/upcoming'; 
+                apiUrl = '/api/user/task/upcoming';
             } else if (userRole === 'supervisor') {
-                apiUrl = '/api/task/sector/upcoming'; 
+                apiUrl = '/api/task/sector/upcoming';
             }
             const response = await axios.get(apiUrl);
             activities.value = response
@@ -293,7 +293,7 @@ if (userRole === 'user') {
     const calendarOptions = ref({
         plugins: [dayGridPlugin],
         initialView: "dayGridMonth",
-        events: [], 
+        events: [],
         eventRender: (info) => {
             const titleElement = info.el.querySelector('.fc-event-title');
             if (titleElement) {
@@ -331,7 +331,7 @@ const fetchCalendarEvents = async () => {
 
         console.log('taskrespon:', taskResponse);
         const tasks = taskResponse
-            .data  
+            .data
             .tasks
             .map(
                 (task) => ({id: task.id, title: `Kegiatan: ${task.name}`, start: task.date, end: task.date, color: "rgba(76, 175, 80, 0.6)"})
